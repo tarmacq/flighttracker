@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flight Tracker</title>
+    
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f0f2f5;
+            color: #333;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 600px;
+            background: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            padding: 24px;
+            text-align: center;
+        }
+
+        h1 {
+            color: #1a73e8;
+            margin-top: 0;
+        }
+
+        .search-box {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        #flight-input {
+            flex-grow: 1;
+            padding: 12px;
+            font-size: 16px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+        }
+
+        #search-button {
+            padding: 12px 20px;
+            font-size: 16px;
+            background-color: #1a73e8;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        #search-button:hover {
+            background-color: #155ab6;
+        }
+
+        #results-container {
+            text-align: left;
+            margin-top: 20px;
+            padding: 15px;
+            background: #f9f9f9;
+            border-radius: 8px;
+            border: 1px solid #eee;
+        }
+
+        #map-container {
+            margin-top: 20px;
+        }
+
+        #map-container a {
+            display: inline-block;
+            padding: 10px 15px;
+            background: #28a745;
+            color: white;
+            text-decoration: none;
+            border-radius: 8px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>✈️ Flight Tracker</h1>
+        
+        <div class="search-box">
+            <input type="text" id="flight-input" placeholder="Enter Flight Number (e.g., UA123)">
+            <button id="search-button">Search</button>
+        </div>
+        
+        <div id="results-container">
+            </div>
+        
+        <div id="map-container">
+            </div>
+    </div>
+    
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const searchButton = document.getElementById('search-button');
+            const flightInput = document.getElementById('flight-input');
+            const resultsContainer = document.getElementById('results-container');
+            const mapContainer = document.getElementById('map-container');
+
+            searchButton.addEventListener('click', searchFlight);
+
+            /**
+             * Main function to fetch flight data from our OWN backend
+             */
+            async function searchFlight() {
+                const flightIata = flightInput.value.trim().toUpperCase();
+                if (!flightIata) {
+                    alert('Please enter a flight number.');
+                    return;
+                }
+
+                resultsContainer.innerHTML = 'Loading...';
+                mapContainer.innerHTML = '';
+
+                try {
+                    // We call OUR server, not AviationStack
+                    // This MUST match the port in your server.js
+                    const response = await fetch(`${flightIata}`);
+                    
+                    if (!response.ok) {
+                        throw new Error('Server error. Could not fetch data.');
+                    }
+
+                    const data = await response.json();
+                    displayFlightData(data);
+
+                } catch (error) {
+                    console.error('Error:', error);
+                    resultsContainer.innerHTML = `<p style="color: red;">Error: ${error.message}</p>`;
+                }
+            }
+
+            /**
+             * Displays the flight data on the page
+             */
+            function displayFlightData(data) {
+                if (!data.data || data.data.length === 0) {
+                    resultsContainer.innerHTML = '<p>No flight data found for that number.</p>';
+                    return;
+                }
+
+                // AviationStack returns an array, we'll take the first result
+                const flight = data.data[0];
+                
+                // Guard against missing data
+                if (!flight.live || !flight.departure || !flight.arrival) {
+                    resultsContainer.innerHTML = '<p>This flight has limited data (it may have already landed).</p>';
+                    return;
+                }
+
+                resultsContainer.innerHTML = `
+                    <h3>Flight ${flight.flight.iata} (${flight.flight_status})</h3>
+                    <p>
+                        <strong>From:</strong> ${flight.departure.airport} (${flight.departure.iata})
+                        <br><strong>At:</strong> ${new Date(flight.departure.scheduled).toLocaleString()}
+                    </p>
+                    <p>
+                        <strong>To:</strong> ${flight.arrival.airport} (${flight.arrival.iata})
+                        <br><strong>At:</strong> ${new Date(flight.arrival.scheduled).toLocaleString()}
+                    </p>
+                    <p><strong>Airline:</strong> ${flight.airline.name}</p>
+                `;
+
+                // Now, show the map using the live data
+                if (flight.live.latitude && flight.live.longitude) {
+                    showMap(flight.live.latitude, flight.live.longitude);
+                } else {
+                    mapContainer.innerHTML = '<p>No live location data available for this flight.</p>';
+                }
+            }
+
+            /**
+             * Checks the user's Operating System
+             */
+            function getOperatingSystem() {
+                const platform = navigator.platform || navigator.userAgentData?.platform || 'unknown';
+
+                if (platform.toLowerCase().includes('win')) {
+                    return 'windows';
+                }
+                // Check for Mac, iPhone, iPad, iPod
+                if (platform.toLowerCase().includes('mac') || 
+                    platform.toLowerCase().includes('iphone') ||
+                    platform.toLowerCase().includes('ipad') ||
+                    platform.toLowerCase().includes('ipod')) {
+                    return 'apple';
+                }
+                return 'other';
+            }
+
+            /**
+             * Shows a map link based on the OS
+             */
+            function showMap(lat, lon) {
+                const os = getOperatingSystem();
+                let mapUrl = '';
+                let mapName = '';
+
+                if (os === 'windows' || os === 'other') {
+                    // Default to Google Maps
+                    mapUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
+                    mapName = 'Open in Google Maps';
+                } else if (os === 'apple') {
+                    // Use Apple Maps for Apple devices
+                    mapUrl = `http://maps.apple.com/?ll=${lat},${lon}&q=FlightLocation`;
+                    mapName = 'Open in Apple Maps';
+                }
+
+                mapContainer.innerHTML = `<a href="${mapUrl}" target="_blank">${mapName}</a>`;
+            }
+        });
+    </script>
+</body>
+</html>
